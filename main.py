@@ -1,117 +1,95 @@
-#!/usr/bin/env python3
-"""最長片道きっぷの旅
-
-標準入力から「始点ID, 終点ID, 距離」の行を読み取り、
-同じ点を2回通らない最長経路の点IDを1行ずつ出力する。
-
-路線は無向（両方向に移動可能）として扱う。
-最長単純経路は一般に全探索が必要な問題なので、
-深さ優先探索＋枝刈り（上限評価）で解く。
-"""
-
 import sys
-from collections import defaultdict
 
-sys.setrecursionlimit(1000000)
+# 入力を読み取る
+edges = {}       # (駅A, 駅B) -> 距離
+stations = set() # 登場した駅の一覧
 
+for line in sys.stdin:
+    if line.strip() == "":
+        continue
+    a, b, d = line.split(",")
+    a = int(a)
+    b = int(b)
+    d = float(d)
+    stations.add(a)
+    stations.add(b)
+    if a == b:
+        continue  # 自分に戻る路線は使えない
+    key = tuple(sorted((a, b)))  # (1, 2) と (2, 1) を同じ扱いにする
+    if key not in edges or d > edges[key]:
+        edges[key] = d  # 同じ区間は一番長い距離だけ残す
 
-def solve() -> None:
-    # ---- 入力の読み取り ----
-    # 同じ点の組に複数の辺がある場合は、最も長い辺だけを残す
-    edge = {}
-    nodes = set()
-    for line in sys.stdin:
-        line = line.strip()
-        if not line:
-            continue
-        parts = [p.strip() for p in line.split(",")]
-        if len(parts) != 3:
-            continue
-        u, v = int(parts[0]), int(parts[1])
-        w = float(parts[2])
-        nodes.add(u)
-        nodes.add(v)
-        if u == v:
-            continue  # 自己ループは同じ点を2回通ることになるので使えない
-        key = (u, v) if u < v else (v, u)
-        if key not in edge or w > edge[key]:
-            edge[key] = w
+# 駅ごとに行き先を並べた表の作成（距離の大きい順）
+graph = {}
+for s in stations:
+    graph[s] = []
+for (a, b), d in edges.items():
+    graph[a].append((d, b))
+    graph[b].append((d, a))
+for s in stations:
+    graph[s].sort(reverse=True)
 
-    if not nodes:
-        return
+# 各駅につながる一番長い路線の距離（枝刈りに使用）
+max_edge = {}
+for s in stations:
+    if graph[s]:
+        max_edge[s] = graph[s][0][0]
+    else:
+        max_edge[s] = 0
+total_max = sum(max_edge.values())
 
-    # ---- 隣接リスト（距離の大きい順に並べて、良い経路を早く見つける） ----
-    adj = defaultdict(list)
-    for (u, v), w in edge.items():
-        adj[u].append((v, w))
-        adj[v].append((u, w))
-    for u in adj:
-        adj[u].sort(key=lambda x: -x[1])
+best_route = []
+best_distance = -1
 
-    # 各点について、接続する辺の最大距離。
-    # 未訪問の点は高々1本の辺で経路に入るので、
-    # 「現在の距離 + 未訪問点の最大辺の合計」は到達可能な距離の上限になる。
-    max_edge = {u: (adj[u][0][1] if adj[u] else 0.0) for u in nodes}
-    total_max = sum(max_edge.values())
-
-    best_dist = -1.0
-    best_path = []
-
-    # ---- 貪欲法で初期の最良解を作る（枝刈りを効かせるため） ----
-    for start in nodes:
-        path = [start]
-        visited = {start}
-        dist = 0.0
-        cur = start
-        while True:
-            nxt = None
-            for v, w in adj[cur]:
-                if v not in visited:
-                    nxt = (v, w)
-                    break
-            if nxt is None:
+# 貪欲法で仮の最長ルートを作成
+# （各駅から出発して、未訪問の中で一番遠い駅へ進み続ける）
+for start in stations:
+    route = [start]
+    visited = {start}
+    distance = 0
+    current = start
+    while True:
+        found = False
+        for d, next_station in graph[current]:
+            if next_station not in visited:
+                visited.add(next_station)
+                route.append(next_station)
+                distance = distance + d
+                current = next_station
+                found = True
                 break
-            v, w = nxt
-            visited.add(v)
-            path.append(v)
-            dist += w
-            cur = v
-        if dist > best_dist:
-            best_dist = dist
-            best_path = list(path)
-
-    # ---- 深さ優先探索＋枝刈り ----
-    visited = set()
-    path = []
-
-    def dfs(cur: int, dist: float, remaining_max: float) -> None:
-        nonlocal best_dist, best_path
-        if dist > best_dist:
-            best_dist = dist
-            best_path = list(path)
-        # 上限が現在の最良以下なら、これ以上伸ばしても勝てない
-        if dist + remaining_max <= best_dist:
-            return
-        for v, w in adj[cur]:
-            if v not in visited:
-                visited.add(v)
-                path.append(v)
-                dfs(v, dist + w, remaining_max - max_edge[v])
-                path.pop()
-                visited.remove(v)
-
-    for start in nodes:
-        visited.add(start)
-        path.append(start)
-        dfs(start, 0.0, total_max - max_edge[start])
-        path.pop()
-        visited.remove(start)
-
-    # ---- 出力（CRLF区切り） ----
-    sys.stdout.write("\r\n".join(str(u) for u in best_path))
-    if best_path:
-        sys.stdout.write("\r\n")
+        if not found:
+            break
+    if distance > best_distance:
+        best_distance = distance
+        best_route = route.copy()
 
 
-if __name__ == "__main__":
-    solve()
+def search(current, visited, route, distance, remaining):
+    """current から先の行き方を全部試す。
+
+    remaining は、未訪問の駅の max_edge の合計。
+    distance + remaining が、これから伸ばせる距離の上限になる。
+    """
+    global best_route, best_distance
+    if distance > best_distance:
+        best_distance = distance
+        best_route = route.copy()
+    if distance + remaining <= best_distance:
+        return  # 枝刈り：どう伸ばしても記録に届かない
+    for d, next_station in graph[current]:
+        if next_station not in visited:
+            visited.add(next_station)
+            route.append(next_station)
+            search(next_station, visited, route,
+                   distance + d, remaining - max_edge[next_station])
+            route.pop()
+            visited.remove(next_station)
+
+
+# 全ての駅を出発点として試す
+for s in stations:
+    search(s, {s}, [s], 0, total_max - max_edge[s])
+
+for s in best_route:
+    sys.stdout.buffer.write((str(s) + "\r\n").encode())
